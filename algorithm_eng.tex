@@ -1,0 +1,290 @@
+\section{Drone trajectory planning problem}
+
+\subsection{Notation and reference frame}
+All quantities are expressed in a local ENU frame (East, North, Up; origin = foot of the ISAC station), SI units.
+The drone is modelled as a point mass with state
+\begin{equation}
+  \mathbf{x}(t) = \big(\mathbf{p}(t),\, \mathbf{v}(t),\, \mathbf{a}(t)\big) \in \mathbb{R}^{3}\times\mathbb{R}^{3}\times\mathbb{R}^{3},
+  \qquad \mathbf{u}(t) = \dddot{\mathbf{p}}(t) \;\text{(jerk, the control input)} .
+\end{equation}
+Superscript $xy$ denotes the horizontal component and $z$ the vertical one; $\mathbf{e}_z=(0,0,1)^\top$, $g = 9.80665\ \mathrm{m/s^2}$.
+The planning instant is $t_0$ (measured drone state $\mathbf{x}_0$) and $s = t - t_0 \in [0, H]$ is the relative time.
+The total delay is $\tau = \tau_{\text{link}} + \tau_{\text{dyn}}$: the output table is a \emph{setpoint}, so every car-related quantity
+is evaluated at $t_0+\tau+s$.
+
+\subsection{Follow target (from the EKF prediction table)}
+The prediction table gives the car position $\mathbf{P}_i$, velocity $\mathbf{V}_i$, heading $\psi_i$ and covariance $\bm{\Sigma}_i$
+at times $t_i$ ($i=0$: current estimate; $i = 1,\dots,120$: steps of $0.5$ s).
+The follow point with offset $(d_x, d_y, h)$ expressed in the car FLU frame is
+\begin{equation}
+  \mathbf{T}(t) = \mathbf{P}(t) + \begin{bmatrix} \mathbf{R}(\psi(t)) \begin{bmatrix} d_x \\ d_y \end{bmatrix} \\ h \end{bmatrix},
+  \qquad
+  \mathbf{R}(\psi) = \begin{bmatrix} \cos\psi & -\sin\psi \\ \sin\psi & \cos\psi \end{bmatrix},
+\end{equation}
+\begin{equation}
+  \dot{\mathbf{T}}(t) = \mathbf{V}(t) + \dot\psi(t)\begin{bmatrix} \mathbf{J}\,\mathbf{R}(\psi)\,(d_x, d_y)^\top \\ 0 \end{bmatrix},
+  \qquad \mathbf{J} = \begin{bmatrix} 0 & -1 \\ 1 & 0 \end{bmatrix},
+\end{equation}
+with $\dot\psi := 0$ when $\|\mathbf{V}^{xy}\| < 0.5$ m/s. $\mathbf{T}$ and $\mathbf{P}$ are interpolated with cubic Hermite splines
+through $(t_i, \text{value}, \text{derivative})$, hence they are $C^1$. The car position covariance
+$\bm{\Sigma}(t) = \operatorname{diag}\!\big(\bm{\Sigma}^{EN}(t),\, \min(\sigma_U, \bar\sigma_U)^2\big)$ is interpolated linearly.
+Confidence weight as a function of the uncertainty:
+\begin{equation}
+  \upsilon(t) = \frac{1}{1 + \big(\sigma_h(t)/\sigma_{\text{ref}}\big)^2}, \qquad
+  \sigma_h = \sqrt{\tfrac12\big(\Sigma_{EE} + \Sigma_{NN}\big)} .
+\end{equation}
+
+\subsection{Discretisation: piecewise-constant jerk}
+The horizon $[0,H]$ is split into $S = K + M$ segments of length $\Delta_k$ ($k=0,\dots,S-1$), with nodes $s_{k+1} = s_k + \Delta_k$, $s_0=0$.
+On segment $k$, $\mathbf{u}(t) \equiv \mathbf{j}_k$, so the trajectory is an \emph{exact} cubic polynomial:
+\begin{align}
+  \mathbf{p}_{k+1} &= \mathbf{p}_k + \Delta_k \mathbf{v}_k + \tfrac{\Delta_k^2}{2}\mathbf{a}_k + \tfrac{\Delta_k^3}{6}\mathbf{j}_k, \label{eq:dyn-first-en}\\
+  \mathbf{v}_{k+1} &= \mathbf{v}_k + \Delta_k \mathbf{a}_k + \tfrac{\Delta_k^2}{2}\mathbf{j}_k, \\
+  \mathbf{a}_{k+1} &= \mathbf{a}_k + \Delta_k \mathbf{j}_k, \\
+  \mathbf{v}_{k+\frac12} &= \mathbf{v}_k + \tfrac{\Delta_k}{2}\mathbf{a}_k + \tfrac{\Delta_k^2}{8}\mathbf{j}_k
+  \quad\text{(mid-segment velocity: $\mathbf{v}$ is quadratic in $t$)}, \label{eq:dyn-last-en}
+\end{align}
+with $(\mathbf{p}_0, \mathbf{v}_0, \mathbf{a}_0) = \mathbf{x}_0$ (the current acceleration is passed in so that the jerk is continuous
+between two consecutive plans).
+
+\paragraph{Time grid.} The approach phase has $K$ segments on $[0, T_c]$ ($T_c$: capture time) and the follow phase $M$ uniform
+segments on $[T_c, H]$. Approach nodes follow a cosine grid (short segments at both ends: maximum acceleration is reached almost
+immediately and the velocity is matched precisely at the rendezvous):
+\begin{equation}
+  s_k = \frac{T_c}{2}\Big(1 - \cos\frac{\pi k}{K}\Big),\quad k = 0,\dots,K;
+  \qquad \Delta_k = \frac{H - T_c}{M},\quad k = K,\dots,S-1 .
+\end{equation}
+Without capture (follow or pursuit mode) the grid is uniform: $\Delta_k = H/S$.
+
+\subsection{Effective limits (throttle)}
+Let $m\in[0.2,1]$ be the \emph{peak throttle} (fraction of the acceleration / tilt / thrust / jerk / vertical-speed limits that may
+be used) and $c \in[0.2,1]$ the \emph{cruise throttle}. With maximum tilt $\beta$, maximum thrust acceleration
+$T_{\max} = \mathrm{TWR}\cdot g$ and drag coefficient $c_d$ (drag acceleration $\mathbf{d} = c_d\,\|\mathbf{v}^{xy}\|\,\mathbf{v}^{xy}$):
+\begin{align}
+  \bar\beta &= m\tan\beta, \qquad \bar T = g + m\,(T_{\max} - g), \qquad
+  a_{\text{eq}} = \min\!\Big(\bar\beta g,\ \sqrt{\bar T^2 - g^2}\Big), \\
+  v_{\text{top}} &= \min\!\Big(v_{\max},\ 0.97\sqrt{a_{\text{eq}}/c_d}\Big), \qquad
+  \bar v = c\, v_{\text{top}} \quad\text{(cruise speed)}, \\
+  \bar a_h &= m\, a_{\max}, \qquad \bar j = m\, j_{\max} .
+\end{align}
+($0.97\sqrt{a_{\text{eq}}/c_d}$ is the terminal speed at which the maximum horizontal thrust balances drag.)
+
+\subsection{SOCP of one iteration (variables: $\mathbf{p}_k, \mathbf{v}_k, \mathbf{a}_k, \mathbf{j}_k$ and non-negative slacks)}
+Hatted quantities $\hat{(\cdot)}$ are \emph{frozen} values taken from the initial guess / the previous SCP iterate (Section~\ref{sec:scp-en}).
+Notation: $t_k = t_0 + \tau + s_k$, $\mathbf{T}_k = \mathbf{T}(t_k)$, $\mathbf{C}_k = \mathbf{P}(t_k)$, $\upsilon_k = \upsilon(t_k)$.
+
+\paragraph{Objective.}
+\begin{equation}
+\begin{aligned}
+  \min\quad J = {}& \sum_{k=0}^{S-1} \Delta_k\Big( w_j \|\mathbf{j}_k\|^2 + w_a \|\mathbf{a}_{k+1}\|^2 \Big)
+   + \sum_{k\in\mathcal{F}} \Delta_k\,\upsilon_{k+1}\Big( w_t \|\mathbf{p}_{k+1} - \mathbf{T}_{k+1}\|^2 + w_v \|\mathbf{v}_{k+1} - \dot{\mathbf{T}}_{k+1}\|^2 \Big) \\
+  & + \sum_{k=0}^{S-1}\sum_{f=1}^{4} w^{\text{fov}}_k\, \sigma^{\text{fov}}_{k,f}
+    + w_s \sum_{k} \sigma^{\text{safe}}_k
+    + W \Big(\sum_{k} \sigma^{u}_{k,1} + \sigma^{u}_{k,2} + \sigma^{v}_k \Big),
+\end{aligned}
+\end{equation}
+where $\mathcal{F} = \{K,\dots,S-1\}$ (segments \emph{after} the capture node; in follow mode: all segments),
+$w^{\text{fov}}_k = w_{\text{fov}}\,\upsilon_{k+1}\,\Delta_k S / H$ and $W = 10^6$ (``almost hard'' slack, non-zero only when the
+initial state already violates the corresponding limit).
+
+\paragraph{Constraints} (for all $k = 0,\dots,S-1$, node index $k+1$):
+\begin{align}
+  & \text{dynamics \eqref{eq:dyn-first-en}–\eqref{eq:dyn-last-en}}, \quad (\mathbf{p}_0,\mathbf{v}_0,\mathbf{a}_0) = \mathbf{x}_0, \\
+  & \|\mathbf{v}^{xy}_{k+1}\| \le \bar v_k + \sigma^v_k,\qquad \|\mathbf{v}^{xy}_{k+\frac12}\| \le \bar v_k + \sigma^v_k,
+    \qquad \bar v_k = \max\!\big(\bar v,\ \|\mathbf{v}^{xy}_0\| - \tfrac12 \bar a_h s_{k+1}\big), \\
+  & -m\,v^{\downarrow}_{z} \le v^{z}_{k+1},\, v^{z}_{k+\frac12} \le m\,v^{\uparrow}_{z},
+    \qquad -m\,a^{\downarrow}_{z} \le a^{z}_{k+1} \le m\,a^{\uparrow}_{z}, \\
+  & \|\mathbf{a}^{xy}_{k+1}\| \le \bar a_h, \\
+  & \big\|\mathbf{a}^{xy}_{k+1} + \hat{\mathbf{d}}^{xy}_{k+1}\big\| \le \bar\beta\,\big(g + a^{z}_{k+1}\big)
+    \qquad\text{(maximum tilt, SOC)}, \\
+  & \big\|\mathbf{a}_{k+1} + \hat{\mathbf{d}}_{k+1} + g\,\mathbf{e}_z\big\| \le \bar T
+    \qquad\text{(maximum thrust, SOC)}, \\
+  & \|\mathbf{j}_k\| \le \bar j, \\
+  & u^{\text{lo}}_{k+1} - \sigma^{u}_{k,1} \;\le\; p^{z}_{k+1} \;\le\; u^{\text{hi}}_{k+1} + \sigma^{u}_{k,2}, \\
+  & \hat{\mathbf{n}}_{k+1}^{\top}\big(\mathbf{p}_{k+1} - \mathbf{C}_{k+1}\big) \ge d_{\text{safe}} - \sigma^{\text{safe}}_k
+    \quad \text{if } \|\hat{\mathbf{p}}_{k+1} - \mathbf{C}_{k+1}\| < 2.5\, d_{\text{safe}}, \\
+  & \hat{\mathbf{n}}^{\top}_{k+1,f}\big(\mathbf{C}_{k+1} - \mathbf{p}_{k+1}\big) - r_{k+1,f} + \sigma^{\text{fov}}_{k,f} \ge 0,
+    \quad f=1,\dots,4,\ \ s_{k+1} \ge s_{\text{fov}}, \\
+  & \mathbf{p}_{K} = \mathbf{T}(t_0+\tau+T_c), \qquad \mathbf{v}_{K} = \Pi_v\big(\dot{\mathbf{T}}(t_0+\tau+T_c)\big)
+    \qquad\text{(capture: match position AND achievable velocity)} .
+\end{align}
+\paragraph{Achievable arrival velocity $\Pi_v$.} $\Pi_v(\mathbf{w})$ keeps the direction of $\mathbf{w}$, clips its horizontal
+part to $\le 0.98\,\bar v$ and its vertical part to $[-0.98\,m\,v^{\downarrow}_z,\ 0.98\,m\,v^{\uparrow}_z]$. If the car is slower than
+the drone, $\Pi_v(\dot{\mathbf{T}}) = \dot{\mathbf{T}}$ (exact velocity match). If the car is \emph{faster}, matching its velocity is
+impossible; with the constraint $\mathbf{v}_K = \dot{\mathbf{T}}$ no $T_c$ would be feasible and the planner would fall into pursuit
+(not time-optimal). With $\Pi_v$ the drone still \emph{cuts across} the car's path and arrives exactly at the follow point, heading
+with the car at its top speed, then falls behind at $|\dot{\mathbf{T}}| - 0.98\,\bar v$. The feasible set of $T_c$ is then a narrow
+interval $[T_{\min}, T_{\max}]$ (later than $T_{\max}$ the car has already escaped). The arrival tolerance is also measured
+against $\Pi_v(\dot{\mathbf{T}})$.
+Details of the coefficients:
+\begin{itemize}
+  \item Altitude band: $u^{\text{lo}}_k = \min\!\big(\max(C^z_k + h_{\text{clear}},\, u_{\min}),\ p^z_0 + 0.3\,m\,v^{\uparrow}_z s_k\big)$,
+        $u^{\text{hi}}_k = \max\!\big(\min(C^z_k + h_{\max},\, u_{\max}),\ p^z_0 - 0.3\,m\,v^{\downarrow}_z s_k\big)$
+        (a drone starting outside the band is allowed to return gradually).
+  \item Safety: $\hat{\mathbf{n}}_k = (\hat{\mathbf{p}}_k - \mathbf{C}_k)/\|\hat{\mathbf{p}}_k - \mathbf{C}_k\|$ — tangent plane of the
+        keep-out sphere of radius $d_{\text{safe}}$ (convex inner approximation of the exterior of the sphere).
+  \item The camera is fixed to the body and pitched down by $\gamma$ with respect to the body axis $x_b$. The attitude follows from
+        differential flatness with $\mathbf{f} = \hat{\mathbf{a}} + \hat{\mathbf{d}} + g\mathbf{e}_z$ and yaw $\hat\psi^{d}$:
+        \begin{equation}
+          \mathbf{z}_b = \frac{\mathbf{f}}{\|\mathbf{f}\|},\quad
+          \mathbf{x}_c = \begin{bmatrix}\cos\hat\psi^d\\ \sin\hat\psi^d\\ 0\end{bmatrix},\quad
+          \mathbf{y}_b = \frac{\mathbf{z}_b\times\mathbf{x}_c}{\|\mathbf{z}_b\times\mathbf{x}_c\|},\quad
+          \mathbf{x}_b = \mathbf{y}_b\times\mathbf{z}_b,
+        \end{equation}
+        \begin{equation}
+          \mathbf{u}_x = \cos\gamma\,\mathbf{x}_b - \sin\gamma\,\mathbf{z}_b,\qquad
+          \mathbf{u}_y = \mathbf{y}_b,\qquad
+          \mathbf{u}_z = \sin\gamma\,\mathbf{x}_b + \cos\gamma\,\mathbf{z}_b .
+        \end{equation}
+        With $t_h = \tan(\tfrac12\mathrm{FOV}_h - \delta)$ and $t_v = \tan(\tfrac12\mathrm{FOV}_v - \delta)$ ($\delta$: FOV margin), the four
+        faces of the viewing pyramid are
+        \begin{equation}
+          \hat{\mathbf{n}}_{1,2} = \frac{t_h\mathbf{u}_x \mp \mathbf{u}_y}{\sqrt{1+t_h^2}},\qquad
+          \hat{\mathbf{n}}_{3,4} = \frac{t_v\mathbf{u}_x \mp \mathbf{u}_z}{\sqrt{1+t_v^2}},
+        \end{equation}
+        shrunk by the support function of the uncertainty ellipsoid:
+        $r_{k,f} = \min\!\big(k_\sigma\sqrt{\hat{\mathbf{n}}_{k,f}^\top \bm{\Sigma}_k \hat{\mathbf{n}}_{k,f}},\ \bar r\big) + R_{\text{car}}$.
+        The FOV constraints are active from $s_{\text{fov}} = T_c - t_{\text{lead}}$ (follow mode: from $0$; pursuit mode: inactive).
+\end{itemize}
+All constraints are affine or second-order cones in the decision variables (hatted quantities fixed), so every iteration is a convex SOCP.
+
+\subsection{Yaw}
+Yaw is not part of the convex problem (the translational dynamics of a point-mass quadrotor do not depend on yaw). The desired yaw is
+the bearing to the car, rate-limited by $\dot\psi_{\max}$:
+\begin{equation}
+  \psi^{d}_{k} = \psi^{d}_{k-1} + \operatorname{clip}\!\Big(\operatorname{wrap}\big(\operatorname{atan2}(C^N_k - p^N_k,\ C^E_k - p^E_k) - \psi^d_{k-1}\big),\
+  -\dot\psi_{\max}(s_k - s_{k-1}),\ \dot\psi_{\max}(s_k - s_{k-1})\Big),
+\end{equation}
+using the car heading $\psi$ instead of $\operatorname{atan2}$ when the horizontal distance is below $2$ m.
+
+\section{Solution algorithm}
+
+\subsection{Minimum capture time}
+Let $\mathcal{P}(T_c)$ denote the SOCP above on the grid of $T_c$, \emph{without} FOV constraints and with the attitude frozen from a
+Hermite guess $\mathbf{x}_0 \to (\mathbf{T}(T_c), \dot{\mathbf{T}}(T_c))$. A capture time $T_c$ is \emph{feasible} if $\mathcal{P}(T_c)$
+has a solution with $\max_k \sigma^v_k \le \epsilon_v$ and $\max_k \sigma^u_k \le \epsilon_u$ (slack may not be used to ``exceed'' the limits).
+Necessary reachability condition used as a filter:
+\begin{equation}
+  \|\mathbf{T}^{xy}(t_0+\tau+s) - \mathbf{p}^{xy}_0\| \le \rho_h(s) + 1,
+  \qquad
+  |T^{z}(t_0+\tau+s) - p^{z}_0| \le \rho_z(s) + 1,
+\end{equation}
+Feasibility is almost monotone in $T_c$, hence bisection is used; the ``fastest catch-up'' objective selects
+$T_c^\star = \min\!\big(T_{\min} + \delta_T,\ H - T_{\text{follow}}\big)$.
+If no feasible $T_c$ exists in $[t_{\min}, H - T_{\text{follow}}]$, the horizon is extended using a reachability lower bound
+(accelerating at $\bar a_h$ up to $\bar v$ from $\|\mathbf{v}^{xy}_0\|$):
+\begin{equation}
+  t_{\text{lb}} = \min\big\{ s : \text{the reachability condition above holds with zero slack} \big\},\qquad
+  H \leftarrow \min\!\big(H_{\max},\ 1.5\,t_{\text{lb}} + T_{\text{follow}} + 2\big),
+\end{equation}
+where the horizontal and vertical reach (maximum acceleration then maximum speed, starting from the velocity component in the
+required direction) are
+\begin{equation}
+  \rho(s;\, v_0, \bar v, \bar a) = \begin{cases} v_0 s + \tfrac12 \bar a s^2, & s < s_a \\
+  v_0 s_a + \tfrac12 \bar a s_a^2 + \bar v\,(s - s_a), & s \ge s_a \end{cases},\qquad
+  s_a = \frac{\max(\bar v - v_0, 0)}{\bar a},
+\end{equation}
+\begin{equation}
+  \rho_h(s) = \rho\big(s;\, \|\mathbf{v}^{xy}_0\|,\ \bar v,\ \bar a_h\big),\qquad
+  \rho_z(s) = \begin{cases} \rho\big(s;\, \max(v^z_0,0),\ m v^{\uparrow}_z,\ m a^{\uparrow}_z\big), & \text{climb required} \\
+  \rho\big(s;\, \max(-v^z_0,0),\ m v^{\downarrow}_z,\ m a^{\downarrow}_z\big), & \text{descent required} \end{cases}.
+\end{equation}
+The vertical part matters: with a large climb/descent (e.g. a target at 500 m altitude) $v_z$ is the bottleneck and a
+horizontal-only bound underestimates $t_{\text{lb}}$.
+
+\subsection{Sequential convex programming (SCP)}\label{sec:scp-en}
+The non-convex parts are the drag $\mathbf{d}(\mathbf{v})$, the attitude/camera (which depend on $\mathbf{a}$ and the yaw), and the
+safety and FOV normals. They are frozen at the previous iterate and the SOCP is solved again, for at most $n_{\text{scp}}$ iterations,
+stopping early when $\max_k\|\mathbf{p}^{(i)}_k - \mathbf{p}^{(i-1)}_k\| < 0.15$ m. While freezing, the guessed speed is clipped to
+$\bar v_k$ before computing $\hat{\mathbf{d}}$.
+
+\begin{algorithm}[h]
+\caption{One planning cycle (receding horizon, rate $f_{\text{plan}}$)}
+\begin{algorithmic}[1]
+\Require drone state $\mathbf{x}_0$ at $t_0$; car prediction table (before Let's go: latest; after Let's go: frozen table sliced at $t_0$)
+\State Build $\mathbf{T}(t), \dot{\mathbf{T}}(t), \mathbf{P}(t), \bm{\Sigma}(t), \upsilon(t)$ \Comment{cubic Hermite splines}
+\State Compute $\bar v, \bar a_h, \bar\beta, \bar T, \bar j$ from the throttle $(m, c)$
+\If{$\|\mathbf{T}(t_0+\tau) - \mathbf{p}_0\| < \epsilon_p$ \textbf{and} $\|\Pi_v(\dot{\mathbf{T}}(t_0+\tau)) - \mathbf{v}_0\| < \epsilon_{v}$}
+  \State \textsc{mode} $\gets$ \textsc{follow}; uniform grid; $\mathcal{F} = \{0,\dots,S-1\}$
+\Else
+  \State $[t_{\min}, t_{\text{hi}}] \gets [\max(1, 2H/S),\ H - T_{\text{follow}}]$; apply the reachability filter; $lo \gets$ smallest $T_c$ passing it
+  \If{$\mathcal{P}(t_{\text{hi}})$ is infeasible} try $lo + \{0.5, 0.75\}(t_{\text{hi}} - lo)$ \EndIf
+  \If{$\mathcal{P}(lo)$ is feasible} $T_{\min} \gets lo$
+  \Else \ bisect $n_{\text{bis}}$ times on $[lo, t_{\text{hi}}]$ $\Rightarrow T_{\min}$ \EndIf
+  \If{no feasible $T_c$ \textbf{and} $H < H_{\max}$} extend $H$ using $t_{\text{lb}}$ and search again \EndIf
+  \If{found} \textsc{mode} $\gets$ \textsc{capture}; $T_c \gets T_c^\star$; cosine grid
+  \Else \ \textsc{mode} $\gets$ \textsc{pursuit} \Comment{no capture constraint, $w_t \gets w_t/\max(1, e_k/50\,\mathrm{m})$, no FOV}
+  \EndIf
+\EndIf
+\State Initialise $(\hat{\mathbf{p}},\hat{\mathbf{v}},\hat{\mathbf{a}},\hat\psi^d)$ from the feasible solution (or the Hermite guess)
+\For{$i = 1, \dots, n_{\text{scp}}$}
+  \State Freeze $\hat{\mathbf{d}}$, camera axes, $\hat{\mathbf{n}}_{k,f}$, $\hat{\mathbf{n}}_k$, $\hat\psi^d$; solve the SOCP (Clarabel)
+  \If{infeasible} \textbf{break} \EndIf
+  \If{$\max_k\|\Delta\mathbf{p}_k\| < 0.15$ m} \textbf{break} \EndIf
+\EndFor
+\If{no solution} retry \textsc{pursuit} with $c_d = 0$; if that also fails: brake at $\bar a_h$ against the velocity \EndIf
+\State \textbf{Keep plan:} if the result is \textsc{pursuit}/brake but the previous \textsc{capture} plan is still valid
+  (same parameters, predicted rendezvous moved $\le 1$ m, $t_c$ not yet passed, drone within $1$ m and $0.5$ m/s of that plan),
+  continue the previous plan. A min-time solution lies on the feasibility boundary, so a $\tau$/grid offset at the replan can make it infeasible.
+\State Sample exactly (cubic polynomials) every $\Delta t = 0.1$ s on $[0,H]$; compute the rate-limited $\psi^d$; label the phases
+\State \Return setpoint table $(t, \mathbf{p}, \mathbf{v}, \mathbf{a}, \psi^d, \text{phase})$
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{Mission (core/mission.py)}
+\begin{enumerate}
+  \item \textbf{Tracking}: the EKF (automatic CV/CA/CTRV model selection) updates the 60 s prediction table; the drone waits at its
+        start position and the plan is only a preview.
+  \item \textbf{Let's go} at $t_{\text{go}}$: the prediction table and the $k=0$ estimate are frozen; the EKF receives no further
+        measurements. Every $1/f_{\text{plan}}$ seconds Algorithm~1 is rerun from the current drone state on the remaining part
+        of the table ($t > t_0$).
+  \item \textbf{Hover}: when less than $1$ s of prediction remains, the drone brakes within its limits ($m\,a_{\max}$ horizontally,
+        $m\,a_z$ vertically) and holds position.
+\end{enumerate}
+
+\subsection{Default parameters (GUI, FPV preset)}
+\begin{center}
+\begin{tabular}{llll}
+\toprule
+Symbol & Name in code & Value & Meaning \\
+\midrule
+$v_{\max}$ & \texttt{v\_max\_mps} & 50 m/s & horizontal speed cap \\
+$a_{\max}$ & \texttt{a\_max\_mps2} & 30 m/s$^2$ & maximum horizontal acceleration \\
+$\beta$ & \texttt{tilt\_max\_deg} & $70^\circ$ & maximum tilt \\
+TWR & \texttt{thrust\_acc\_max\_mps2}$/g$ & 6 & thrust-to-weight ratio \\
+$j_{\max}$ & \texttt{j\_max\_mps3} & 120 m/s$^3$ & maximum jerk \\
+$v^{\uparrow}_z, v^{\downarrow}_z$ & \texttt{vz\_up/dn\_max\_mps} & 20, 20 m/s & climb / descent rate \\
+$a^{\uparrow}_z, a^{\downarrow}_z$ & \texttt{az\_up/dn\_max\_mps2} & 25, 8 m/s$^2$ & vertical acceleration \\
+$c_d$ & \texttt{drag\_per\_m} & 0.006 m$^{-1}$ & drag coefficient \\
+$m$ & \texttt{plan\_margin} & 1.00 & peak throttle \\
+$c$ & \texttt{cruise\_throttle} & 0.95 & cruise throttle \\
+$H$, $H_{\max}$ & \texttt{horizon\_s}, \texttt{max\_capture\_horizon\_s} & 15 s, 45 s & horizon / maximum extension \\
+$K$, $M$ & \texttt{n\_app}, \texttt{n\_fol} & 8, 8 & approach / follow segments \\
+$T_{\text{follow}}$ & \texttt{min\_follow\_s} & 3 s & minimum follow time inside the horizon \\
+$\delta_T$ & \texttt{time\_margin\_s} & 0.1 s & capture-time margin \\
+$n_{\text{bis}}$, $n_{\text{scp}}$ & \texttt{tc\_bisect\_iters}, \texttt{n\_scp} & 7, 3 & bisection / SCP iterations \\
+$(d_x, d_y, h)$ & \texttt{offset\_dx/dy/h\_m} & $(-12, 0, 15)$ m & follow offset (car FLU frame) \\
+$h_{\text{clear}}$ & \texttt{min\_clear\_over\_car\_m} & 4 m & altitude floor above the car \\
+$d_{\text{safe}}$ & \texttt{safe\_dist\_m} & 8 m & minimum 3-D distance \\
+$\epsilon_p, \epsilon_v$ & \texttt{capture\_pos/vel\_tol} & 3 m, 3 m/s & tolerance to consider the target captured \\
+$\gamma$ & \texttt{cam\_tilt\_deg} & $45^\circ$ (pitch $-45^\circ$) & camera pitched down \\
+$\mathrm{FOV}_h, \mathrm{FOV}_v, \delta$ & \texttt{fov\_h/v\_deg}, \texttt{fov\_margin\_deg} & $90^\circ, 60^\circ, 5^\circ$ & field of view \\
+$k_\sigma, \bar r, R_{\text{car}}$ & \texttt{fov\_sigma\_k}, \texttt{fov\_infl\_cap\_m}, \texttt{car\_radius\_m} & 2, 5 m, 2.5 m & FOV inflation \\
+$t_{\text{lead}}$ & \texttt{fov\_lead\_s} & 2 s & FOV enforced this long before $T_c$ \\
+$w_j, w_a, w_t, w_v$ & \texttt{w\_jerk, w\_acc, w\_track, w\_vel} & 1, 0.1, 30, 3 & weights \\
+$w_{\text{fov}}, w_s, \sigma_{\text{ref}}$ & \texttt{w\_fov\_slack, w\_safe\_slack, sigma\_ref\_m} & 60, 600, 5 m & slack weights, uncertainty scale \\
+$\dot\psi_{\max}$ & \texttt{yaw\_rate\_max\_dps} & $360^\circ$/s & yaw rate \\
+$\tau$ & \texttt{tau\_link\_s} + \texttt{tau\_dyn\_s} & 0 (ideal drone) & delay \\
+$f_{\text{plan}}$, $\Delta t$ & \texttt{plan\_rate\_hz}, \texttt{dt\_s} & 1.5 Hz, 0.1 s & planning rate, table step \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\paragraph{Solver.} CVXPY in DPP form (compiled once per $(S, \text{capture}, K)$, afterwards only the parameters change) with
+Clarabel (interior-point SOCP solver). Solve time on a PC: median $\approx 10$ ms, p95 $\approx 65$ ms per cycle (including the
+$T_c$ search and SCP); not yet measured on the Jetson.
+
+\paragraph{Remarks.} The original problem (drag, attitude–camera coupling, exterior of the safety sphere) is non-convex; SCP returns a
+good local solution without a global-optimality guarantee. Over 11 test cases (scripts/eval\_capture.py) the time to reach the follow
+point is $1.23\times$ (median) the reachability lower bound $t_{\text{lb}}$; this bound ignores the velocity-matching requirement and
+is therefore loose.

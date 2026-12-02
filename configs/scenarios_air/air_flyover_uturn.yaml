@@ -1,0 +1,12 @@
+name: air_flyover_uturn
+description: "Pass over BS, teardrop U-turn (left 60 deg, right 300 deg, left 60 deg, R = 80 m) back onto reciprocal track over BS."
+seed: 35
+dt_s: 0.02
+start: {e_m: 1200.0, n_m: 0.0, up_m: 100.0, psi_deg: 180.0, speed_mps: 14.0}
+speed_random: {min_mps: 10.0, max_mps: 14.0, knot_spacing_s: 15.0}   # random speed 10-14 m/s (seeded)
+segments:
+  - {type: straight, length_m: 1250.0, speed_mps: 14.0}
+  - {type: arc, radius_m: 80.0, angle_deg: 60.0}
+  - {type: arc, radius_m: 80.0, angle_deg: -300.0}
+  - {type: arc, radius_m: 80.0, angle_deg: 60.0}
+  - {type: straight, length_m: 1100.0}

@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Fast DDS profile (default ROS 2 Humble RMW) for drone_chase. env.sh points FASTRTPS_DEFAULT_PROFILES_FILE to this file.
+
+  Rationale (measured 2026-11-23): Gazebo renders the 1440x1080 RGB camera at 60.3 Hz (gz-transport), but after ros_gz_bridge
+  it dropped to 30-38 Hz. A 4.67 MB image exceeds Fast DDS default shared-memory segment (512 KB), falling back to UDP loopback
+  fragmented into ~72 x 64 KB chunks; the default 208 KB socket buffer (net.core.rmem_max) overflows and drops frames.
+  Fix: SHM transport with a 64 MB segment (~13 frames) for local participants, while keeping UDPv4 for discovery and
+  remote hosts (e.g., RViz on another machine, Jetson <-> ground station).
+-->
+<profiles xmlns="http://www.eprosima.com/xml/schemas/fastdds-profiles">
+  <transport_descriptors>
+    <transport_descriptor>
+      <transport_id>dc_shm</transport_id>
+      <type>SHM</type>
+      <segment_size>67108864</segment_size>
+      <port_queue_capacity>512</port_queue_capacity>
+    </transport_descriptor>
+    <transport_descriptor>
+      <transport_id>dc_udp</transport_id>
+      <type>UDPv4</type>
+    </transport_descriptor>
+  </transport_descriptors>
+  <participant profile_name="drone_chase_default" is_default_profile="true">
+    <rtps>
+      <useBuiltinTransports>false</useBuiltinTransports>
+      <userTransports>
+        <transport_id>dc_shm</transport_id>
+        <transport_id>dc_udp</transport_id>
+      </userTransports>
+    </rtps>
+  </participant>
+</profiles>

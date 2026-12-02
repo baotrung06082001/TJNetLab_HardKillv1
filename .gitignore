@@ -1,0 +1,65 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+dist/
+build/
+.venv/
+venv/
+ENV/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# C++ / CMake / Gazebo plugins
+sim/gazebo/plugins/build/
+sim/gazebo/plugins/build.log
+*.o
+*.so
+
+# ROS 2
+install/
+log/
+
+# Simulation, training, and evaluation outputs
+/pred.csv
+/Training video/
+Drone Detection/.venv/
+Drone Detection/outputs/
+results/
+runs/
+*.npz
+*.log
+*.err
+
+# Archives and temporary/backup files
+/*.zip
+BACKUPCODE/
+*.bak
+*.bak_*
+*.tmp
+*~
+
+# Secrets, environment files, and commercial licenses
+.env
+.env.*
+mosek.lic
+*.pem
+*.key
+
+# AI-agent artifacts
+.claude/
+.antigravity/
+CLAUDE.md
+GEMINI.md
+AGENTS.md
+
+# IDE and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,15 @@
+name: air_intercept_final
+description: Final approach intercept -- fly 30 deg offset 400 m, 47.4 deg right turn (R = 200 m) onto final, 3 deg glide 600 m, pass BS ~69 m then climb.
+seed: 32
+dt_s: 0.02
+grade_smooth_m: 50.0     # smooth grade transitions (vertical accel <= ~0.5 m/s^2)
+start: {e_m: 1200.0, n_m: 0.0, up_m: 100.0, psi_deg: 180.0, speed_mps: 14.0}
+start_heading_offset_deg: 30.0      # actual psi = start psi + 30 deg (still applied on GUI psi override)
+speed_random: {min_mps: 10.0, max_mps: 14.0, knot_spacing_s: 15.0}   # random speed 10-14 m/s (seeded)
+segments:
+  - {type: straight, length_m: 400.0, speed_mps: 14.0}
+  - {type: arc, radius_m: 200.0, angle_deg: -47.4169}   # numerically solved so exit heading points directly at BS (727 m remaining)
+  - {type: straight, length_m: 127.06}
+  - {type: straight, length_m: 600.0, grade: -0.052}
+  - {type: straight, length_m: 500.0, grade: 0.08}
+  - {type: straight, length_m: 300.0}

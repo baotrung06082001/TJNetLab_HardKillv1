@@ -1,0 +1,15 @@
+name: air_glide_weave_goaround
+description: Weave +/-40 m while descending at 3 deg, pass over BS at ~53 m, go-around climb + 90 deg left turn (R = 150 m) to depart.
+seed: 36
+dt_s: 0.02
+grade_smooth_m: 50.0     # smooth grade transitions (vertical accel <= ~0.5 m/s^2)
+start: {e_m: 1200.0, n_m: 0.0, up_m: 100.0, psi_deg: 180.0, speed_mps: 14.0}
+speed_random: {min_mps: 10.0, max_mps: 14.0, knot_spacing_s: 15.0}   # random speed 10-14 m/s (seeded)
+segments:
+  - {type: straight, length_m: 300.0, speed_mps: 14.0}
+  - {type: lane_change, offset_m: 40.0, length_m: 300.0, grade: -0.052}
+  - {type: lane_change, offset_m: -80.0, length_m: 300.0, grade: -0.052}
+  - {type: lane_change, offset_m: 40.0, length_m: 300.0, grade: -0.052}
+  - {type: arc, radius_m: 150.0, angle_deg: 90.0, grade: 0.08}
+  - {type: straight, length_m: 500.0, grade: 0.08}
+  - {type: straight, length_m: 300.0}

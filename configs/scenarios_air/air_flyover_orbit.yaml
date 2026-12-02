@@ -1,0 +1,10 @@
+name: air_flyover_orbit
+description: Fly over BS then 2 left orbits (R = 150 m, center 150 m from BS, each orbit passing over BS), then depart.
+seed: 34
+dt_s: 0.02
+start: {e_m: 1200.0, n_m: 0.0, up_m: 100.0, psi_deg: 180.0, speed_mps: 14.0}
+speed_random: {min_mps: 10.0, max_mps: 14.0, knot_spacing_s: 15.0}   # random speed 10-14 m/s (seeded)
+segments:
+  - {type: straight, length_m: 1200.0, speed_mps: 14.0}
+  - {type: arc, radius_m: 150.0, angle_deg: 720.0}
+  - {type: straight, length_m: 500.0}

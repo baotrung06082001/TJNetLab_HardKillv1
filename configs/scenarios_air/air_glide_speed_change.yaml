@@ -1,0 +1,12 @@
+name: air_glide_speed_change
+description: Deterministic speed-change approach -- 14 m/s level, slow to 10 m/s on 3 deg glide, accelerate to 18 m/s on go-around (clamped by GUI 14 m/s cap).
+seed: 37
+dt_s: 0.02
+grade_smooth_m: 50.0     # smooth grade transitions (vertical accel <= ~0.5 m/s^2)
+vehicle: {max_accel_mps2: 1.0, max_brake_mps2: 1.0}   # aircraft-like smooth speed changes (<= 1 m/s^2)
+start: {e_m: 1200.0, n_m: 0.0, up_m: 100.0, psi_deg: 180.0, speed_mps: 14.0}
+segments:
+  - {type: straight, length_m: 300.0, speed_mps: 14.0}
+  - {type: straight, length_m: 900.0, grade: -0.052, speed_mps: 10.0}
+  - {type: straight, length_m: 600.0, grade: 0.08, speed_mps: 18.0}
+  - {type: straight, length_m: 400.0, speed_mps: 18.0}

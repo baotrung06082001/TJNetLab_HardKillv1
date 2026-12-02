@@ -1,0 +1,15 @@
+cmake_minimum_required(VERSION 3.16)
+project(drone_chase_gz_plugins CXX)
+# Gazebo plugins for drone_chase (gz-sim 8 / Harmonic). Build: bash scripts/sim_setup/build_plugins.sh
+find_package(gz-cmake3 REQUIRED)
+gz_find_package(gz-sim8 REQUIRED)
+gz_find_package(gz-plugin2 REQUIRED COMPONENTS register)
+set(CMAKE_CXX_STANDARD 17)
+add_library(KsisrPropulsion SHARED KsisrPropulsion.cc)
+target_link_libraries(KsisrPropulsion PRIVATE gz-sim8::gz-sim8 gz-plugin2::register)
+# Single-axis self-leveling pitch gimbal plugin (used by sim/gazebo_model.py)
+add_library(GimbalLevel SHARED GimbalLevel.cc)
+target_link_libraries(GimbalLevel PRIVATE gz-sim8::gz-sim8 gz-plugin2::register)
+# Visual-only propeller/rotor spin plugin for aerial target models
+add_library(PropSpin SHARED PropSpin.cc)
+target_link_libraries(PropSpin PRIVATE gz-sim8::gz-sim8 gz-plugin2::register)

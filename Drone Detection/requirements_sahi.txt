@@ -1,0 +1,9 @@
+# Optional SAHI add-ons. Install with --no-deps to preserve CUDA PyTorch,
+# NumPy, and system OpenCV/GStreamer. See Drone Detection/README.md.
+sahi==0.11.20
+shapely>=2.0,<2.2
+pybboxes==0.1.6
+fire==0.7.1
+terminaltables==3.1.10
+termcolor==3.3.0
+click==8.5.0
